@@ -313,3 +313,85 @@ describe('generateReply — OpenAI-compatible', () => {
     expect(fetchMock.mock.calls[0][1].redirect).toBe('manual')
   })
 })
+
+describe('generateReply — Gemini', () => {
+  it('dispatches to Google Gemini and parses handoff sentinel', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { parts: [{ text: 'Let me get a human [[HANDOFF]]' }] } },
+          ],
+          usageMetadata: {
+            promptTokenCount: 15,
+            candidatesTokenCount: 7,
+            totalTokenCount: 22,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await generateReply({
+      config: config({
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        apiKey: 'AIza-demo',
+      }),
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'Speak to agent' }],
+    })
+
+    expect(result).toEqual({
+      text: 'Let me get a human',
+      handoff: true,
+      usage: { promptTokens: 15, completionTokens: 7, totalTokens: 22 },
+    })
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      'generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    )
+  })
+})
+
+describe('generateReply — FreeLLM', () => {
+  it('dispatches to FreeLLM custom OpenAI-compatible endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'FreeLLM reply!' } }],
+          usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const previous = process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS
+    process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS = '127.0.0.1'
+    try {
+      const result = await generateReply({
+        config: config({
+          provider: 'freellm',
+          model: 'my-model',
+          apiKey: 'freellm-key',
+          baseUrl: 'http://127.0.0.1:31415/v1',
+        }),
+        systemPrompt: 'sys',
+        messages: [{ role: 'user', content: 'Hi' }],
+      })
+
+      expect(result).toEqual({
+        text: 'FreeLLM reply!',
+        handoff: false,
+        usage: { promptTokens: 9, completionTokens: 3, totalTokens: 12 },
+      })
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'http://127.0.0.1:31415/v1/chat/completions',
+      )
+    } finally {
+      if (previous === undefined) delete process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS
+      else process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS = previous
+    }
+  })
+})

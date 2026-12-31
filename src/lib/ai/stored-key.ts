@@ -1,4 +1,4 @@
-import type { AiProvider } from './types'
+import { isOpenAiCompatibleProvider, type AiProvider } from './types'
 import { normalizeOpenAiCompatibleBaseUrl } from './providers/openai-compatible'
 
 export interface StoredAiCredentials {
@@ -23,6 +23,6 @@ export function canReuseStoredAiKey(
   baseUrl: string | null,
 ): boolean {
   if (!stored || stored.provider !== provider) return false
-  if (provider !== 'openai_compatible') return true
+  if (!isOpenAiCompatibleProvider(provider)) return true
   return sameEndpoint(stored.base_url, baseUrl)
 }

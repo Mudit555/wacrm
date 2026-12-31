@@ -112,4 +112,44 @@ describe('POST /api/ai/test stored key reuse', () => {
       { provider: 'openai_compatible', apiKey: 'new-key', baseUrl: 'https://1.1.1.1/v1' },
     ])
   })
+
+  it('accepts Gemini test requests with an entered key', async () => {
+    const res = await post({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      api_key: 'AIza-key',
+    })
+    expect(res.status).toBe(200)
+    expect(h.validateCalls).toEqual([
+      { provider: 'gemini', apiKey: 'AIza-key', baseUrl: null },
+    ])
+  })
+
+  it('validates FreeLLM test requests require a base_url and never reuse another provider key', async () => {
+    const missingUrl = await post({
+      provider: 'freellm',
+      model: 'custom-model',
+      api_key: 'freellm-key',
+    })
+    expect(missingUrl.status).toBe(400)
+
+    const reused = await post({
+      provider: 'freellm',
+      model: 'custom-model',
+      base_url: 'https://8.8.8.8/v1',
+    })
+    expect(reused.status).toBe(400)
+    expect(h.validateCalls).toHaveLength(0)
+
+    const ok = await post({
+      provider: 'freellm',
+      model: 'custom-model',
+      base_url: 'https://8.8.8.8/v1',
+      api_key: 'freellm-key',
+    })
+    expect(ok.status).toBe(200)
+    expect(h.validateCalls).toEqual([
+      { provider: 'freellm', apiKey: 'freellm-key', baseUrl: 'https://8.8.8.8/v1' },
+    ])
+  })
 })

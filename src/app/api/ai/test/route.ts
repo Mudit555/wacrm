@@ -4,7 +4,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import { validateAiCredentials } from '@/lib/ai/validate'
-import { AiError, type AiProvider } from '@/lib/ai/types'
+import { AiError, isAiProvider, isOpenAiCompatibleProvider, type AiProvider } from '@/lib/ai/types'
 import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-compatible'
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
 import { getT } from '@/lib/i18n/translate'
@@ -32,8 +32,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: t('common.invalidRequestBody') }, { status: 400 })
     }
 
-    const provider = body.provider as AiProvider
-    if (provider !== 'openai' && provider !== 'anthropic' && provider !== 'openai_compatible') {
+    const provider = body.provider
+    if (!isAiProvider(provider)) {
       return NextResponse.json(
         { error: t('ai.providerInvalid') },
         { status: 400 },
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
 
     const rawKey = typeof body.api_key === 'string' ? body.api_key.trim() : ''
     let apiKeyPlain = rawKey
-    if (!apiKeyPlain || provider === 'openai_compatible') {
+    if (!apiKeyPlain || isOpenAiCompatibleProvider(provider)) {
       const { data } = await supabaseAdmin()
         .from('ai_configs')
         .select('api_key, provider, base_url')
@@ -58,10 +58,10 @@ export async function POST(request: Request) {
       existing = data as unknown as { api_key: string; provider: AiProvider; base_url: string | null } | null
     }
     let baseUrl: string | null = null
-    if (provider === 'openai_compatible') {
+    if (isOpenAiCompatibleProvider(provider)) {
       const candidate = baseUrlProvided
         ? requestedBaseUrl
-        : existing?.provider === 'openai_compatible'
+        : existing?.provider === provider
           ? (existing.base_url ?? '').trim()
           : ''
       if (!candidate) return NextResponse.json({ error: t('ai.baseUrlRequired'), code: 'invalid_base_url' }, { status: 400 })

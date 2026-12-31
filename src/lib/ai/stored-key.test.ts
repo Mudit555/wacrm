@@ -5,6 +5,7 @@ describe('canReuseStoredAiKey', () => {
   it('reuses the key for the same hosted provider', () => {
     expect(canReuseStoredAiKey({ provider: 'openai', base_url: null }, 'openai', null)).toBe(true)
     expect(canReuseStoredAiKey({ provider: 'anthropic', base_url: null }, 'anthropic', null)).toBe(true)
+    expect(canReuseStoredAiKey({ provider: 'gemini', base_url: null }, 'gemini', null)).toBe(true)
   })
 
   it('refuses when there is no stored config', () => {
@@ -14,9 +15,19 @@ describe('canReuseStoredAiKey', () => {
 
   it('refuses when the provider changes', () => {
     expect(canReuseStoredAiKey({ provider: 'openai', base_url: null }, 'anthropic', null)).toBe(false)
+    expect(canReuseStoredAiKey({ provider: 'openai', base_url: null }, 'gemini', null)).toBe(false)
     expect(
       canReuseStoredAiKey({ provider: 'openai', base_url: null }, 'openai_compatible', 'https://8.8.8.8/v1'),
     ).toBe(false)
+    expect(
+      canReuseStoredAiKey({ provider: 'openai_compatible', base_url: 'https://8.8.8.8/v1' }, 'freellm', 'https://8.8.8.8/v1'),
+    ).toBe(false)
+  })
+
+  it('reuses the key for the same freellm endpoint and blocks endpoint changes', () => {
+    const stored = { provider: 'freellm' as const, base_url: 'https://8.8.8.8/v1' }
+    expect(canReuseStoredAiKey(stored, 'freellm', 'https://8.8.8.8/v1/')).toBe(true)
+    expect(canReuseStoredAiKey(stored, 'freellm', 'https://1.1.1.1/v1')).toBe(false)
   })
 
   it('reuses the key for the same compatible endpoint, ignoring trailing slashes and the completions suffix', () => {

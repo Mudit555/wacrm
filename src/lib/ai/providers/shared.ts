@@ -41,16 +41,138 @@ export function normalizeUsage(raw: {
   return { promptTokens, completionTokens, totalTokens }
 }
 
-/** Map a fetch rejection (timeout / DNS / offline) to a typed AiError. */
-export function toNetworkError(err: unknown): AiError {
-  if (err instanceof DOMException && err.name === 'TimeoutError') {
+export interface NetworkErrorContext {
+  /** Human-readable provider name (e.g. "FreeLLM", "Gemini"). */
+  provider?: string
+  /** Sanitized endpoint URL (origin + path only — never query/credentials). */
+  endpoint?: string
+}
+
+interface CauseLike {
+  name?: unknown
+  code?: unknown
+  message?: unknown
+  address?: unknown
+  port?: unknown
+  syscall?: unknown
+  errors?: unknown[]
+}
+
+function sanitizeEndpoint(raw?: string): string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = new URL(raw)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return undefined
+  }
+}
+
+function extractRootCause(err: unknown): {
+  code?: string
+  message?: string
+  address?: string
+  port?: number
+} {
+  let current: unknown = err
+  let code: string | undefined
+  let message: string | undefined
+  let address: string | undefined
+  let port: number | undefined
+
+  for (let depth = 0; current && typeof current === 'object' && depth < 5; depth++) {
+    const obj = current as CauseLike
+    if (Array.isArray(obj.errors) && obj.errors.length > 0) {
+      current = obj.errors[0]
+      continue
+    }
+    if (!code && typeof obj.code === 'string' && obj.code) {
+      code = obj.code
+    }
+    if (!address && typeof obj.address === 'string' && obj.address) {
+      address = obj.address
+    }
+    if (port === undefined && typeof obj.port === 'number' && Number.isFinite(obj.port)) {
+      port = obj.port
+    }
+    if (typeof obj.message === 'string' && obj.message.trim() && obj.message !== 'fetch failed') {
+      message = obj.message.trim()
+    }
+    current = (current as { cause?: unknown }).cause
+  }
+
+  return { code, message, address, port }
+}
+
+const TIMEOUT_CODES = new Set([
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+])
+
+const TLS_CODE_RE = /^(CERT_|UNABLE_TO_VERIFY_|SELF_SIGNED_CERT|DEPTH_ZERO_SELF_SIGNED|ERR_TLS_|ERR_SSL_)/
+
+/** Map a fetch rejection (timeout / refused / DNS / TLS / reset) to a typed AiError
+ *  without ever logging or leaking API keys, headers, or request bodies. */
+export function toNetworkError(
+  err: unknown,
+  context: NetworkErrorContext = {},
+): AiError {
+  const provider = context.provider ?? 'AI provider'
+  const endpoint = sanitizeEndpoint(context.endpoint)
+  const target = endpoint ?? provider
+
+  const errName = err instanceof Error ? err.name : ''
+  const root = extractRootCause(err)
+
+  if (
+    (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
+    errName === 'TimeoutError' ||
+    (root.code && TIMEOUT_CODES.has(root.code))
+  ) {
+    console.warn('[ai provider] request timed out', {
+      provider,
+      endpoint,
+      code: root.code ?? errName,
+    })
     return new AiError(t('ai.timeout'), {
       code: 'timeout',
       status: 504,
     })
   }
-  const msg = err instanceof Error ? err.message : String(err)
-  return new AiError(t('ai.unreachable', { message: msg }), {
+
+  let reason: string
+  if (root.code === 'ECONNREFUSED') {
+    const addr = root.address && root.port ? ` (${root.address}:${root.port})` : ''
+    reason = `Connection refused by ${target}${addr}. Make sure the ${provider} server/gateway is running and accepting connections.`
+  } else if (root.code === 'ENOTFOUND' || root.code === 'EAI_AGAIN') {
+    reason = `DNS lookup failed for ${target} (${root.code}). Check the endpoint URL hostname and your network connection.`
+  } else if (root.code === 'ECONNRESET' || root.code === 'UND_ERR_SOCKET' || root.code === 'EPIPE') {
+    reason = `Connection to ${target} was reset (${root.code}). The server may have closed the connection or restarted.`
+  } else if (root.code === 'ENETUNREACH' || root.code === 'EHOSTUNREACH') {
+    reason = `Network route to ${target} is unreachable (${root.code}). Check the endpoint address and network/firewall settings.`
+  } else if (root.code && TLS_CODE_RE.test(root.code)) {
+    reason = `TLS/SSL error connecting to ${target} (${root.code}). Verify the HTTPS certificate and URL.`
+  } else if (root.code && root.message) {
+    reason = `${root.message} (${root.code})`
+  } else if (root.code) {
+    reason = `${target} unreachable (${root.code})`
+  } else if (root.message) {
+    reason = root.message
+  } else {
+    reason = err instanceof Error ? err.message : String(err)
+  }
+
+  console.warn('[ai provider] network error', {
+    provider,
+    endpoint,
+    code: root.code ?? null,
+    address: root.address ?? null,
+    port: root.port ?? null,
+  })
+
+  return new AiError(t('ai.unreachable', { message: reason }), {
     code: 'network_error',
     status: 502,
   })
@@ -86,6 +208,14 @@ export async function providerHttpError(
       : code === 'rate_limited'
         ? t('ai.rateLimited', { provider })
         : t('ai.apiError', { provider, status: String(status) })
+
+  if (!detail) {
+    if (status === 404) {
+      detail = 'Endpoint or model not found — verify the Base URL and model ID.'
+    } else if (status === 502 || status === 503 || status === 504) {
+      detail = 'Provider is temporarily unavailable.'
+    }
+  }
 
   return new AiError(detail ? `${base}: ${detail}` : base, {
     code,

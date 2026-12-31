@@ -3,10 +3,32 @@
 //
 // One small provider-agnostic surface so the inbox draft route and the
 // inbound auto-reply bot both talk to `generateReply` without caring
-// whether the account is on OpenAI or Anthropic.
+// whether the account is on OpenAI, Anthropic, Gemini, FreeLLM, or
+// another OpenAI-compatible endpoint.
 // ============================================================
 
-export type AiProvider = 'openai' | 'anthropic' | 'openai_compatible'
+export type AiProvider =
+  | 'openai'
+  | 'anthropic'
+  | 'openai_compatible'
+  | 'gemini'
+  | 'freellm'
+
+export const AI_PROVIDERS: readonly AiProvider[] = [
+  'openai',
+  'anthropic',
+  'openai_compatible',
+  'gemini',
+  'freellm',
+] as const
+
+export function isAiProvider(value: unknown): value is AiProvider {
+  return typeof value === 'string' && (AI_PROVIDERS as readonly string[]).includes(value)
+}
+
+export function isOpenAiCompatibleProvider(provider: AiProvider): boolean {
+  return provider === 'openai_compatible' || provider === 'freellm'
+}
 
 /**
  * Account AI setup, decrypted and ready to use. Produced by

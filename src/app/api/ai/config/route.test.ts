@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   stored: null as Record<string, unknown> | null,
   validateCalls: [] as { provider: string; apiKey: string; baseUrl: string | null }[],
   updates: [] as Record<string, unknown>[],
+  insertError: null as { code: string; message: string; hint: null } | null,
 }))
 
 vi.mock('next/server', () => ({
@@ -59,7 +60,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
           return { error: null }
         },
       }),
-      insert: async () => ({ error: null }),
+      insert: async () => ({ error: h.insertError }),
     }),
   }),
 }))
@@ -95,6 +96,7 @@ beforeEach(() => {
   __resetRateLimitForTests()
   h.validateCalls = []
   h.updates = []
+  h.insertError = null
   h.stored = {
     id: 'cfg-1',
     provider: 'openai_compatible',
@@ -152,5 +154,70 @@ describe('POST /api/ai/config stored key reuse', () => {
       { provider: 'openai_compatible', apiKey: 'new-key', baseUrl: 'https://1.1.1.1/v1' },
     ])
     expect(h.updates[0]).toMatchObject({ base_url: 'https://1.1.1.1/v1', api_key: 'enc:new-key' })
+  })
+
+  it('saves Gemini config with an encrypted API key and null base_url', async () => {
+    const res = await post({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      api_key: 'AIza-new',
+    })
+    expect(res.status).toBe(200)
+    expect(h.validateCalls).toEqual([
+      { provider: 'gemini', apiKey: 'AIza-new', baseUrl: null },
+    ])
+    expect(h.updates[0]).toMatchObject({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      base_url: null,
+      api_key: 'enc:AIza-new',
+    })
+  })
+
+  it('saves FreeLLM config requiring base_url and encrypting the key', async () => {
+    const missingUrl = await post({
+      provider: 'freellm',
+      model: 'custom-model',
+      api_key: 'freellm-key',
+    })
+    expect(missingUrl.status).toBe(400)
+
+    const res = await post({
+      provider: 'freellm',
+      model: 'custom-model',
+      base_url: 'https://8.8.8.8/v1',
+      api_key: 'freellm-key',
+    })
+    expect(res.status).toBe(200)
+    expect(h.validateCalls).toEqual([
+      { provider: 'freellm', apiKey: 'freellm-key', baseUrl: 'https://8.8.8.8/v1' },
+    ])
+    expect(h.updates[0]).toMatchObject({
+      provider: 'freellm',
+      model: 'custom-model',
+      base_url: 'https://8.8.8.8/v1',
+      api_key: 'enc:freellm-key',
+    })
+  })
+
+  it('returns an actionable migration_required error on ai_configs_provider_check failure', async () => {
+    h.stored = null
+    h.insertError = {
+      code: '23514',
+      message: 'new row for relation "ai_configs" violates check constraint "ai_configs_provider_check"',
+      hint: null,
+    }
+
+    const res = await post({
+      provider: 'freellm',
+      model: 'auto',
+      base_url: 'https://8.8.8.8/v1',
+      api_key: 'freellm-key',
+    })
+    expect(res.status).toBe(500)
+    expect(res.body).toMatchObject({
+      code: 'migration_required',
+      error: expect.stringContaining('075_ai_gemini_and_freellm.sql'),
+    })
   })
 })

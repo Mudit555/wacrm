@@ -14,7 +14,21 @@ export const AI_PROVIDER_DEFAULT_MODEL: Record<AiProvider, string> = {
   openai: 'gpt-5.4-mini',
   anthropic: 'claude-haiku-4-5-20251001',
   openai_compatible: 'model-id',
+  gemini: 'gemini-2.5-flash',
+  freellm: 'model-id',
 }
+
+/** Suggested Google Gemini models shown in settings (users may also enter any custom model ID). */
+export const AI_GEMINI_MODEL_SUGGESTIONS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+] as const
+
+/** Default base URL for the local FreeLLMAPI OpenAI-compatible gateway. */
+export const FREELLM_DEFAULT_BASE_URL = 'http://127.0.0.1:31415/v1'
 
 /**
  * Sentinel the model is instructed to emit (in auto-reply mode) when it

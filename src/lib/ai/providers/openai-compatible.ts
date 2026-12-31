@@ -97,10 +97,17 @@ interface OpenAiCompatibleResponse {
   }
 }
 
+export interface OpenAiCompatibleOptions {
+  /** Human-readable provider name used in error messages. */
+  providerLabel?: string
+}
+
 export async function generateOpenAiCompatible(
   args: ProviderArgs,
+  opts: OpenAiCompatibleOptions = {},
 ): Promise<ProviderResult> {
   const { apiKey, model, systemPrompt, messages, timeoutMs, baseUrl } = args
+  const providerLabel = opts.providerLabel ?? 'OpenAI-compatible provider'
   const endpoint = normalizeOpenAiCompatibleBaseUrl(baseUrl ?? '')
 
   let deliverable = false
@@ -132,15 +139,15 @@ export async function generateOpenAiCompatible(
     }, { allowPrivateHosts: allowedPrivateHosts() })
   } catch (err) {
     if (isBlockedDestinationError(err)) throw blockedUrlError()
-    throw toNetworkError(err)
+    throw toNetworkError(err, { provider: providerLabel, endpoint })
   }
 
-  if (!res.ok) throw await providerHttpError('OpenAI-compatible provider', res)
+  if (!res.ok) throw await providerHttpError(providerLabel, res)
 
   const data = (await res.json().catch(() => null)) as OpenAiCompatibleResponse | null
   const text = data?.choices?.[0]?.message?.content
   if (!text || typeof text !== 'string' || !text.trim()) {
-    throw new AiError(t('ai.emptyResponse', { provider: 'OpenAI-compatible provider' }), {
+    throw new AiError(t('ai.emptyResponse', { provider: providerLabel }), {
       code: 'empty_response',
     })
   }

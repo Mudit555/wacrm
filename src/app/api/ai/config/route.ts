@@ -9,7 +9,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
 import { validateAiCredentials } from '@/lib/ai/validate'
 import { embedTexts } from '@/lib/ai/embeddings'
-import { AiError, type AiProvider } from '@/lib/ai/types'
+import { AiError, isAiProvider, isOpenAiCompatibleProvider } from '@/lib/ai/types'
 import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-compatible'
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
 import { getT } from '@/lib/i18n/translate'
@@ -83,8 +83,8 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== 'object') return bad(t('common.invalidRequestBody'))
 
-    const provider = body.provider as AiProvider
-    if (provider !== 'openai' && provider !== 'anthropic' && provider !== 'openai_compatible') {
+    const provider = body.provider
+    if (!isAiProvider(provider)) {
       return bad(t('ai.providerInvalid'))
     }
     const model = typeof body.model === 'string' ? body.model.trim() : ''
@@ -143,10 +143,10 @@ export async function POST(request: Request) {
 
     let apiKeyPlain: string
     let baseUrl: string | null = null
-    if (provider === 'openai_compatible') {
+    if (isOpenAiCompatibleProvider(provider)) {
       const candidate = baseUrlProvided
         ? requestedBaseUrl
-        : existing?.provider === 'openai_compatible'
+        : existing?.provider === provider
           ? (existing.base_url ?? '').trim()
           : ''
       if (!candidate) return bad(t('ai.baseUrlRequired'))
@@ -248,7 +248,24 @@ export async function POST(request: Request) {
         .update(encryptedKey ? { ...shared, api_key: encryptedKey } : shared)
         .eq('account_id', accountId)
       if (upErr) {
-        console.error('[ai/config POST] update error:', upErr)
+        console.error('[ai/config POST] update error:', {
+          code: upErr.code,
+          message: upErr.message,
+          hint: upErr.hint,
+        })
+        if (
+          upErr.code === '23514' &&
+          upErr.message?.includes('ai_configs_provider_check')
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                'Database migration required: run supabase/migrations/075_ai_gemini_and_freellm.sql in Supabase SQL Editor to enable Gemini and FreeLLM providers.',
+              code: 'migration_required',
+            },
+            { status: 500 },
+          )
+        }
         return NextResponse.json(
           { error: t('ai.saveConfigFailed') },
           { status: 500 },
@@ -262,7 +279,24 @@ export async function POST(request: Request) {
         ...shared,
       })
       if (insErr) {
-        console.error('[ai/config POST] insert error:', insErr)
+        console.error('[ai/config POST] insert error:', {
+          code: insErr.code,
+          message: insErr.message,
+          hint: insErr.hint,
+        })
+        if (
+          insErr.code === '23514' &&
+          insErr.message?.includes('ai_configs_provider_check')
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                'Database migration required: run supabase/migrations/075_ai_gemini_and_freellm.sql in Supabase SQL Editor to enable Gemini and FreeLLM providers.',
+              code: 'migration_required',
+            },
+            { status: 500 },
+          )
+        }
         return NextResponse.json(
           { error: t('ai.saveConfigFailed') },
           { status: 500 },
