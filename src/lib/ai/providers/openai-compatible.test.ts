@@ -81,6 +81,52 @@ describe('normalizeOpenAiCompatibleBaseUrl', () => {
       /http:\/\/ or https:\/\//,
     )
   })
+
+  it('explains that live Vercel requires a public https:// gateway for loopback/private hosts', () => {
+    const prevVercel = process.env.VERCEL
+    const prevAllow = process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS
+    process.env.VERCEL = '1'
+    process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS = '127.0.0.1'
+    try {
+      expect(() => normalizeOpenAiCompatibleBaseUrl('http://127.0.0.1:31415/v1')).toThrow(
+        /Live Vercel cannot reach localhost or private addresses/,
+      )
+      expect(() => normalizeOpenAiCompatibleBaseUrl('https://127.0.0.1:31415/v1')).toThrow(
+        /Live Vercel cannot reach localhost or private addresses/,
+      )
+      expect(() => normalizeOpenAiCompatibleBaseUrl('http://localhost:31415/v1')).toThrow(
+        /Live Vercel cannot reach localhost or private addresses/,
+      )
+      expect(() => normalizeOpenAiCompatibleBaseUrl('http://api.example.com/v1')).toThrow(
+        /must use https:\/\//,
+      )
+      expect(normalizeOpenAiCompatibleBaseUrl('https://gateway.example.com/v1')).toBe(
+        'https://gateway.example.com/v1/chat/completions',
+      )
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL
+      else process.env.VERCEL = prevVercel
+      if (prevAllow === undefined) delete process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS
+      else process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS = prevAllow
+    }
+  })
+
+  it('allows local FreeLLM http://127.0.0.1:31415/v1 when allow-listed outside Vercel', () => {
+    const prevVercel = process.env.VERCEL
+    const prevAllow = process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS
+    delete process.env.VERCEL
+    process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS = '127.0.0.1'
+    try {
+      expect(normalizeOpenAiCompatibleBaseUrl('http://127.0.0.1:31415/v1')).toBe(
+        'http://127.0.0.1:31415/v1/chat/completions',
+      )
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL
+      else process.env.VERCEL = prevVercel
+      if (prevAllow === undefined) delete process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS
+      else process.env.AI_PROVIDER_ALLOWED_PRIVATE_HOSTS = prevAllow
+    }
+  })
 })
 
 describe('generateOpenAiCompatible', () => {
